@@ -19,18 +19,41 @@ EdgeRT takes a trained model (ONNX), optimises its graph, plans all of its memor
 | **Memory planner** | MobileNetV2 activations: **26.9 MiB → 5.7 MiB** (4.7× less), *equal to the theoretical lower bound* |
 | **int8 quantisation** | digits CNN: **96.44 % int8 vs 96.22 % float32** on 450 held-out images; MobileNetV2 file **14.2 MB → 3.9 MB** |
 | **Bit-exact integer maths** | fixed-point requantisation matches gemmlowp/TFLite semantics; the NEON SDOT GEMM and NEON requant are tested bit-for-bit against a scalar reference |
-| **Fast GEMM** | packed + register-tiled: **~12× faster** than the naive loop on one core, **~21×** on two (x86 VM) |
+| **Faster than ONNX Runtime on ARM** | Apple M5, MobileNetV2: **1.18× faster at 4 threads, 1.35× at 10** (int8: 1.23× / 1.42×) |
+| **Fast GEMM** | hand-written NEON kernels on Apple M5: **101 GFLOP/s fp32 and 254 GOP/s int8 (SDOT) on one core, 30× the naive loop**; 286 / 605 on 4 cores |
 | **Zero-allocation inference** | `run()` makes exactly 3 heap allocations (the returned output tensor), down from 37; a test fails if any kernel regresses |
-| **Verified on ARM64** | full suite passes on AArch64 with the NEON FMA + SDOT backend (cross-compiled, run under `qemu-aarch64 -cpu max`) |
+| **Verified on ARM64** | full suite passes natively on Apple M5 with the NEON FMA + SDOT backend, and on Linux AArch64 under `qemu-aarch64` |
 | **Sanitizer-clean** | AddressSanitizer + UBSan on all tests, ThreadSanitizer on all threaded tests; builds warning-free (`-Werror`) with GCC 13 and Clang |
 
 ## Honest status
 
-* The latency numbers below come from a **2-vCPU x86 cloud VM**, which has no ARM NEON. On x86, EdgeRT uses a portable vector-extension float kernel and a *scalar* int8 kernel, so **int8 is slower than float there**. That's expected: x86 would need AVX-VNNI (`vpdpbusd`, the x86 cousin of ARM's SDOT), which isn't implemented yet. **The ARM NEON path is verified for correctness under QEMU but has not yet been timed on real ARM hardware.** Run `./scripts/run_all.sh` on an Apple Silicon Mac or an ARM64 phone to get those numbers.
-* `converter/make_mobilenetv2.py` builds MobileNetV2 with **random weights**. That's fine for correctness and speed, but not for ImageNet accuracy. `converter/export_torchvision.py` exports the real pretrained weights on any machine with PyTorch.
-* ONNX Runtime is a mature, hand-tuned production runtime (its MLAS kernels use AVX-512 on this VM) and is **~5× faster than EdgeRT on x86 float32 MobileNetV2**. The *Roadmap* section lists the specific optimisations that account for the gap.
+* **On a single thread ONNX Runtime is still 1.3× faster** on MobileNetV2 (9.6 ms vs 12.6 ms). Profiling shows why: the int8 **depthwise kernel is 60 % of int8 run time** because it is still mostly scalar, which is also why int8 is barely faster than float32 end to end even though the int8 GEMM is 2.5× faster. A NEON depthwise kernel is the next item on the roadmap.
+* Tiny models (the digits CNN) get *slower* with more threads: waking workers costs more than the work. A per-layer "is this worth threading?" heuristic is on the roadmap.
+* `converter/make_mobilenetv2.py` builds MobileNetV2 with **random weights**: fine for correctness and speed, not for ImageNet accuracy. `converter/export_torchvision.py` exports the real pretrained weights on a machine with PyTorch.
+* On x86 the int8 path uses a *scalar* fallback (no AVX-VNNI kernel yet), so int8 is slower than float32 there.
 
-## Results (x86 VM: Intel Xeon @ 2.1 GHz, 2 vCPU, GCC 13, `-O3`)
+## Results: Apple M5 (10 cores, Apple Clang, `-mcpu=native`)
+
+Reproduce with `./scripts/run_all.sh`; the full output is in [`results/`](results/).
+
+End-to-end median latency, MobileNetV2, batch 1 (ONNX Runtime 1.19 CPU, same thread count):
+
+| threads | ONNX Runtime fp32 | EdgeRT fp32 | EdgeRT int8 |
+|---|---|---|---|
+| 1 | 9.63 ms | 12.64 ms (0.76×) | 12.51 ms (0.77×) |
+| 4 | 6.50 ms | **5.51 ms (1.18×)** | **5.26 ms (1.23×)** |
+| 10 | 8.25 ms | **6.09 ms (1.35×)** | **5.81 ms (1.42×)** |
+
+GEMM ladder (`bench/bench_gemm`), 256×256×256:
+
+| | naive loop | packed + NEON tile, 1 core | 2 cores | 4 cores |
+|---|---|---|---|---|
+| fp32 (GFLOP/s) | 3.4 | 101 (**30×**) | 183 | 286 (**85×**) |
+| int8 SDOT (GOP/s) | n/a | 254 | 416 | 605 |
+
+Where int8 MobileNetV2 time goes (1 thread): depthwise 60 %, 1×1 GEMM 33 %, im2col conv 4 %, residual add 3 %.
+
+## Results: x86 cloud VM (Intel Xeon @ 2.1 GHz, 2 vCPU, GCC 13, `-O3`)
 
 End-to-end median latency, batch 1:
 
@@ -117,13 +140,14 @@ docs/             architecture and learning notes
 
 Roughly in order of expected impact on ARM:
 
-1. **Time it on real ARM** (Apple M-series, an Android phone) and publish fp32-vs-int8 and EdgeRT-vs-ONNX-Runtime numbers.
-2. **Android demo**: NDK build + JNI wrapper + small Kotlin app showing live latency on a phone.
-3. **K-blocking** in the GEMM (keep A and B panels in L1/L2 for large K) and **bigger tiles** on ARM (12×8: AArch64 has 32 vector registers).
-4. **i8mm `SMMLA`** micro-kernel (ARMv8.6, available on recent Apple and Snapdragon cores): 2× the int8 throughput of SDOT.
-5. **Fused depthwise + pointwise** blocks to avoid writing the expanded tensor to memory at all (MobileNet is memory-bound in the 1×1 layers with small K).
-6. **AVX-VNNI** int8 micro-kernel so x86 int8 is fast too.
-7. Percentile / entropy calibration, quantisation-aware fine-tuning hooks, transformer ops (LayerNorm, GELU, attention).
+1. **NEON int8 depthwise kernel** (widening `vmlal_s16` + vector requantisation): it is 60 % of int8 MobileNetV2 time on Apple M5.
+2. **Per-layer threading heuristic**: only split a layer across threads when it has enough work.
+3. **Android demo**: NDK build + JNI wrapper + small Kotlin app showing live latency on a phone.
+4. **K-blocking** in the GEMM (keep A and B panels in L1/L2 for large K) and **bigger tiles** on ARM (12×8: AArch64 has 32 vector registers).
+5. **i8mm `SMMLA`** micro-kernel (ARMv8.6, available on recent Apple and Snapdragon cores): 2× the int8 throughput of SDOT.
+6. **Fused depthwise + pointwise** blocks to avoid writing the expanded tensor to memory at all (MobileNet is memory-bound in the 1×1 layers with small K).
+7. **AVX-VNNI** int8 micro-kernel so x86 int8 is fast too.
+8. Percentile / entropy calibration, quantisation-aware fine-tuning hooks, transformer ops (LayerNorm, GELU, attention).
 
 ## License
 
