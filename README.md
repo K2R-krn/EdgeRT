@@ -47,6 +47,8 @@ GEMM optimisation ladder (`bench/bench_gemm`, GFLOP/s, single precision):
 | 256×256×256 | 1.6 | 17–20 (**~12×**) | 34 (**~21×**) |
 | 96×12544×16 (MobileNetV2 1×1 expand) | 3.8 | 12.4 | 18.4 |
 
+With `-DEDGERT_NATIVE=ON` (lets the compiler use AVX2 on this VM; `scripts/run_all.sh` uses it), EdgeRT float32 MobileNetV2 drops to **29 ms** on 1 thread.
+
 Where MobileNetV2 float32 time goes (`edgert_run --profile`): 1×1 convolutions (GEMM) 68 %, depthwise 23 %, im2col conv 4 %, FC 3 %, residual adds 2 %.
 
 ## Quick start (macOS / Linux)
