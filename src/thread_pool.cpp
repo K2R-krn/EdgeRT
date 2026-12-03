@@ -18,7 +18,7 @@ ThreadPool::~ThreadPool() {
   for (auto& t : workers_) t.join();
 }
 
-void ThreadPool::drain(const std::function<void(std::int64_t)>& fn, std::int64_t n) {
+void ThreadPool::drain(TaskRef fn, std::int64_t n) {
   // fetch_add hands every index to exactly one thread, without a lock.
   for (std::int64_t i = next_.fetch_add(1); i < n; i = next_.fetch_add(1)) fn(i);
 }
@@ -26,7 +26,7 @@ void ThreadPool::drain(const std::function<void(std::int64_t)>& fn, std::int64_t
 void ThreadPool::worker_loop() {
   std::uint64_t seen = 0;
   for (;;) {
-    const std::function<void(std::int64_t)>* job = nullptr;
+    const TaskRef* job = nullptr;
     std::int64_t n = 0;
     {
       std::unique_lock<std::mutex> lock(mu_);
@@ -50,7 +50,7 @@ void ThreadPool::worker_loop() {
   }
 }
 
-void ThreadPool::parallel_for(std::int64_t n, const std::function<void(std::int64_t)>& fn) {
+void ThreadPool::parallel_for(std::int64_t n, TaskRef fn) {
   {
     std::lock_guard<std::mutex> lock(mu_);
     job_ = &fn;

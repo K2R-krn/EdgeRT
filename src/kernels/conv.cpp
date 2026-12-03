@@ -1,5 +1,7 @@
 #include "edgert/kernels/conv.h"
 
+#include "edgert/common.h"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -10,6 +12,16 @@
 namespace edgert {
 
 namespace {
+constexpr std::int64_t kMaxKernel = 16;
+
+// Per-thread accumulator row for the int8 depthwise kernel: grows once, then
+// is reused, so steady-state inference never touches the heap.
+std::int32_t* acc_row(std::int64_t n) {
+  thread_local std::vector<std::int32_t> buf;
+  if (static_cast<std::int64_t>(buf.size()) < n) buf.resize(static_cast<std::size_t>(n));
+  return buf.data();
+}
+
 // For output row/col o, the input coordinate of tap k is o*stride - pad + k*dil.
 // Return the range [lo, hi) of outputs whose tap k lands inside [0, size).
 inline void valid_range(std::int64_t size, std::int64_t out, std::int64_t stride,
@@ -70,7 +82,8 @@ void depthwise_conv_f32(const float* x, const float* w, const float* bias, std::
                         std::int64_t H, std::int64_t W, std::int64_t KH, std::int64_t KW,
                         const Conv2DParams& p, std::int64_t OH, std::int64_t OW, float* y,
                         ThreadPool* pool) {
-  std::vector<std::int64_t> lo(static_cast<std::size_t>(KW)), hi(static_cast<std::size_t>(KW));
+  EDGERT_CHECK(KW <= kMaxKernel, "depthwise kernel width " << KW << " > " << kMaxKernel);
+  std::int64_t lo[kMaxKernel], hi[kMaxKernel];
   for (std::int64_t kw = 0; kw < KW; ++kw)
     valid_range(W, OW, p.stride_w, p.pad_left, kw, p.dilation_w, &lo[kw], &hi[kw]);
   parallel_for(pool, C, [&](std::int64_t c) {
@@ -100,18 +113,19 @@ void depthwise_conv_s8(const std::int8_t* x, std::int32_t zp_in, const std::int8
                        const Requant& rq, std::int64_t C, std::int64_t H, std::int64_t W,
                        std::int64_t KH, std::int64_t KW, const Conv2DParams& p, std::int64_t OH,
                        std::int64_t OW, std::int8_t* y, ThreadPool* pool) {
-  std::vector<std::int64_t> lo(static_cast<std::size_t>(KW)), hi(static_cast<std::size_t>(KW));
+  EDGERT_CHECK(KW <= kMaxKernel, "depthwise kernel width " << KW << " > " << kMaxKernel);
+  std::int64_t lo[kMaxKernel], hi[kMaxKernel];
   for (std::int64_t kw = 0; kw < KW; ++kw)
     valid_range(W, OW, p.stride_w, p.pad_left, kw, p.dilation_w, &lo[kw], &hi[kw]);
   parallel_for(pool, C, [&](std::int64_t c) {
     // Padding taps are skipped, which is exactly "multiply by (zp_in - zp_in) = 0":
     // here we subtract the zero-point per element instead of via row sums.
-    std::vector<std::int32_t> acc(static_cast<std::size_t>(OW));
+    std::int32_t* acc = acc_row(OW);
     const std::int8_t* xc = x + c * H * W;
     const std::int8_t* wc = w + c * KH * KW;
     std::int8_t* yc = y + c * OH * OW;
     for (std::int64_t oh = 0; oh < OH; ++oh) {
-      std::fill(acc.begin(), acc.end(), rq.bias[c]);
+      std::fill(acc, acc + OW, rq.bias[c]);
       for (std::int64_t kh = 0; kh < KH; ++kh) {
         const std::int64_t ih = oh * p.stride_h - p.pad_top + kh * p.dilation_h;
         if (ih < 0 || ih >= H) continue;
