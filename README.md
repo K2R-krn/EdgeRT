@@ -121,7 +121,7 @@ Build options: `-DEDGERT_SANITIZE=ON` (ASan + UBSan), `-DEDGERT_DISABLE_NEON=ON`
 | Fixed-point | `include/edgert/quantize.h` | `M = M0·2^shift` requantisation, rounding rules, zero-point folding: the integer maths NPUs use |
 | Threads | `src/thread_pool.cpp` | persistent workers, atomic work counter, caller participates, `TaskRef` instead of `std::function` |
 
-Details and design decisions: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). A study guide per milestone, with likely interview questions and answers: [`docs/learning/`](docs/learning/).
+Details and design decisions: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Repository layout
 
