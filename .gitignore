@@ -1,0 +1,12 @@
+build*/
+.cache/
+compile_commands.json
+__pycache__/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+# Large generated models are rebuilt by scripts; the tiny digits model is committed.
+models/mobilenetv2*
+models/*.onnx
+!models/digits_cnn.onnx
