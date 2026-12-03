@@ -64,6 +64,10 @@ class Tensor {
   static Tensor allocate(DType dtype, Shape shape);
   // Non-owning view of memory someone else keeps alive.
   static Tensor view(DType dtype, Shape shape, void* data);
+  // View that shares ownership of whatever `keep_alive` points to - e.g. a
+  // memory-mapped model file, so weights stay valid as long as any tensor
+  // still refers to them.
+  static Tensor view(DType dtype, Shape shape, void* data, std::shared_ptr<void> keep_alive);
 
   DType dtype() const { return dtype_; }
   const Shape& shape() const { return shape_; }
@@ -71,7 +75,7 @@ class Tensor {
   std::int64_t dim(std::size_t i) const { return shape_.at(i); }
   std::int64_t numel() const { return num_elements(shape_); }
   std::size_t nbytes() const { return static_cast<std::size_t>(numel()) * dtype_size(dtype_); }
-  bool defined() const { return data_ != nullptr || numel() == 0; }
+  bool defined() const { return data_ != nullptr; }
 
   void* raw() { return data_; }
   const void* raw() const { return data_; }
@@ -90,13 +94,11 @@ class Tensor {
   // Same bytes, new shape (element count must match). Used by Flatten/Reshape.
   Tensor reshaped(Shape new_shape) const;
 
-  QuantParams quant;
-
  private:
   DType dtype_ = DType::kFloat32;
   Shape shape_;
   void* data_ = nullptr;
-  std::shared_ptr<AlignedBuffer> owner_;  // null for views
+  std::shared_ptr<void> owner_;  // keeps the bytes alive; null for plain views
 };
 
 }  // namespace edgert

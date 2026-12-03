@@ -1,5 +1,6 @@
 #include "edgert/tensor.h"
 
+#include <algorithm>
 #include <sstream>
 
 namespace edgert {
@@ -47,8 +48,9 @@ Tensor Tensor::allocate(DType dtype, Shape shape) {
   Tensor t;
   t.dtype_ = dtype;
   t.shape_ = std::move(shape);
-  t.owner_ = std::make_shared<AlignedBuffer>(t.nbytes(), /*zero=*/true);
-  t.data_ = t.owner_->data();
+  auto buf = std::make_shared<AlignedBuffer>(std::max<std::size_t>(t.nbytes(), 1), /*zero=*/true);
+  t.data_ = buf->data();
+  t.owner_ = std::move(buf);
   return t;
 }
 
@@ -57,6 +59,12 @@ Tensor Tensor::view(DType dtype, Shape shape, void* data) {
   t.dtype_ = dtype;
   t.shape_ = std::move(shape);
   t.data_ = data;
+  return t;
+}
+
+Tensor Tensor::view(DType dtype, Shape shape, void* data, std::shared_ptr<void> keep_alive) {
+  Tensor t = view(dtype, std::move(shape), data);
+  t.owner_ = std::move(keep_alive);
   return t;
 }
 
