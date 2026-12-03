@@ -10,3 +10,4 @@ __pycache__/
 models/mobilenetv2*
 models/*.onnx
 !models/digits_cnn.onnx
+models/*_int8.ert

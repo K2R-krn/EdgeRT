@@ -180,6 +180,9 @@ def main():
     onnx_to_ert.convert(onnx_path, ert_path)
     onnx_to_ert.write_test_vectors(onnx_path, ert_path, x=Xte[:1].copy())
     Xte.astype(np.float32).tofile(os.path.join(MODELS, "digits_test_images.bin"))
+    # Calibration images for int8 quantisation come from the *training* split,
+    # so the reported int8 accuracy is measured on images the quantiser never saw.
+    Xtr[:100].astype(np.float32).tofile(os.path.join(MODELS, "digits_calib_images.bin"))
     yte.astype(np.int32).tofile(os.path.join(MODELS, "digits_test_labels.bin"))
     print(f"wrote {len(Xte)} test images for evaluation")
 

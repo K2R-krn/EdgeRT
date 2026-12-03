@@ -587,9 +587,15 @@ std::string Session::describe() const {
   std::ostringstream o;
   o << "graph:   " << s.graph.summary() << "\n";
   if (s.options.optimize) o << "passes:  " << s.report.str() << "\n";
-  o << "memory:  arena " << s.plan.arena_bytes / 1024 << " KiB (naive " << s.plan.naive_bytes / 1024
-    << " KiB, lower bound " << s.plan.lower_bound / 1024 << " KiB), scratch " << s.scratch.size() / 1024
-    << " KiB\n";
+  auto kib = [](std::size_t b) {
+    std::ostringstream k;
+    k.setf(std::ios::fixed);
+    k.precision(1);
+    k << double(b) / 1024.0 << " KiB";
+    return k.str();
+  };
+  o << "memory:  arena " << kib(s.plan.arena_bytes) << " (naive " << kib(s.plan.naive_bytes)
+    << ", lower bound " << kib(s.plan.lower_bound) << "), scratch " << kib(s.scratch.size()) << "\n";
   o << "threads: " << s.options.num_threads << ", gemm backend: " << gemm_backend_name() << "\n";
   return o.str();
 }

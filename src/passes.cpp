@@ -182,7 +182,7 @@ int lower_onnx(Graph& g, int* removed_identity) {
       if (axis < 0) axis += rank;
       EDGERT_CHECK(axis == rank - 1, n.name << ": softmax is only supported on the last axis");
     } else if (op == "Add" || op == "GlobalAveragePool" || op == "BatchNormalization" ||
-               op == "Clamp" || op.empty()) {
+               op == "Clamp" || op == "Quantize" || op == "Dequantize" || op.empty()) {
       // already canonical
     } else {
       EDGERT_CHECK(false, "unsupported operator '" << op << "' (node " << n.name << ")");
